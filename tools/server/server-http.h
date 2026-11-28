@@ -54,6 +54,9 @@ struct server_http_req {
     std::string body;
     std::map<std::string, uploaded_file> files; // used for file uploads (form data)
     const std::function<bool()> & should_stop;
+#ifdef __OHOS__
+    std::shared_ptr<void> harmony_admission;
+#endif
 
     std::string get_param(const std::string & key, const std::string & def = "") const {
         auto it = params.find(key);

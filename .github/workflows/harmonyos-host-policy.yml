@@ -1,0 +1,25 @@
+name: HarmonyOS host inference policy
+on:
+  push:
+    paths: ['harmonyos/**', 'tools/server/server-http.*', '.github/workflows/harmonyos-host-policy.yml']
+  pull_request:
+    paths: ['harmonyos/**', 'tools/server/server-http.*', '.github/workflows/harmonyos-host-policy.yml']
+permissions:
+  contents: read
+jobs:
+  host-policy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install test-only TypeScript outside the checkout
+        run: npm install --prefix "$RUNNER_TEMP/host-policy" --no-audit --no-fund typescript@4.9.5
+      - name: Test SDK host lifecycle
+        env:
+          TYPESCRIPT_JS: ${{ runner.temp }}/host-policy/node_modules/typescript/lib/typescript.js
+        run: for test in harmonyos/tests/*.cjs; do node "$test"; done
+      - name: Test native leases and maintained build contracts
+        run: python3 -m unittest discover -s harmonyos/tests -v

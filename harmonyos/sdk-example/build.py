@@ -46,7 +46,8 @@ def stage(out):
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(path, dest)
     module = json.loads((out / 'app/entry/src/main/module.json5').read_text())['module']
-    if module.get('requestPermissions') or module.get('hnpPackages'):
+    allowed = {'ohos.permission.BACKGROUND_MANAGER_POWER_SAVE_MODE'}
+    if any(item['name'] not in allowed for item in module.get('requestPermissions', [])) or module.get('hnpPackages'):
         raise ValueError('SDK example must not inherit network permissions or HNP packages')
     return out / 'app'
 
@@ -83,12 +84,14 @@ def main():
     a = p.parse_args()
     for name in ('source', 'libraries', 'tools', 'java', 'out'):
         setattr(a, name, getattr(a, name).resolve())
-    for protected in (EXAMPLE, SDK, a.source, a.libraries):
+    for protected in (EXAMPLE, SDK, a.libraries):
         if a.out == protected or a.out in protected.parents or protected in a.out.parents:
             raise SystemExit('Output must be outside source and library trees')
+    if a.out == a.source or a.out in a.source.parents:
+        raise SystemExit('Output must not contain or replace the source tree')
     a.out.mkdir(parents=True, exist_ok=a.resume)
     a.lock_dir.mkdir(parents=True, exist_ok=True)
-    report = {'pass': False, 'commands': [], 'permissions': [], 'hnp': False,
+    report = {'pass': False, 'commands': [], 'permissions': ['ohos.permission.BACKGROUND_MANAGER_POWER_SAVE_MODE'], 'hnp': False,
               'scope': 'Self-contained downstream '+a.arch+' CPU SDK HAP build; not runtime qualification'}
     try:
         with (a.lock_dir / 'runtime-build.lock').open('a') as runtime_lock, (a.lock_dir / 'hap-build.lock').open('a') as hap_lock:

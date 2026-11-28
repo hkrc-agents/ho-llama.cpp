@@ -61,3 +61,45 @@ python3 harmonyos/tools/device_smoke.py --hdc /path/to/hdc --target DEVICE_SERIA
 ```
 
 This opt-in check stages only that binary in a unique temporary directory, invokes --help and cleans its own files. It does not load a model or establish application permissions, numerical accuracy or performance.
+
+## CPU benchmark measurement
+
+Use the [CPU benchmark diagnostics](harmonyos/tools/README_bench_diagnostics.md) to record application energy mode, thread QoS, power state and actual CPU placement when investigating performance variance. These controls are separate from NNRT performance modes.
+
+
+## Application-process power policy
+
+The SDK example declares `ohos.permission.BACKGROUND_MANAGER_POWER_SAVE_MODE`.
+Its `ProcessPowerPolicy` requests `EFFICIENCY_MODE` (value 1, request staying out
+of power-save mode) in onCreate for its own PID. Native dispatch waits for
+that startup request before starting native work; it also reapplies on returning
+to the foreground. `DEFAULT_MODE` (2) is available for explicit release; the
+example keeps its request until the OS destroys the process, including cached
+UIAbility recreation. Ability destruction still cancels SDK work. Call early, before
+focus loss or minimization; requesting after Nap has started is not a reliable
+immediate recovery mechanism. This is separate from worker QoS and continuous
+tasks, and does not provide background-lifetime protection on its own.
+
+The helper queries `isPowerSaveMode`, exposes its own-process diagnostic in the
+example UI. Startup records failures; `InferenceSession` checks the effective
+state and blocks a new inference job when it cannot verify non-Nap operation.
+A successful request is
+not a performance guarantee. User policy or system scheduling may reject or
+limit it. No HDC command or global power-mode change is used by the application.
+The request is process-scoped: standalone CLI/server processes do not obtain it
+merely by linking libllama. Native child coverage requires separate qualification.
+
+The helper has host-side behavior tests, run with an external TypeScript compiler:
+
+```sh
+TYPESCRIPT_JS=/path/to/typescript/lib/typescript.js \
+  node harmonyos/tests/test_process_power_policy.cjs
+```
+
+These tests check own-PID scope, request/release ordering, effective-state warnings
+and recovery after a rejected request. They do not qualify a newly built HAP or
+a different device's scheduler. SDK source staging allows only this power
+permission; network permissions and HNP packages remain rejected.
+
+For host-managed window restoration, concurrent job ownership and cancellation,
+see [SDK host scheduling integration](harmonyos/sdk/README.md#host-scheduling-and-window-integration).

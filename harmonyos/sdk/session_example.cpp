@@ -13,10 +13,28 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <cstdio>
 
 using json = nlohmann::ordered_json;
 namespace {
 std::atomic<int> live_models{0}, live_contexts{0};
+struct ScopedLog {
+    ggml_log_callback previous = nullptr; void * previous_data = nullptr; FILE * file = nullptr;
+    explicit ScopedLog(const std::string & path) {
+        const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd < 0) throw std::runtime_error("native log create failed");
+        file = fdopen(fd, "w");
+        if (!file) { close(fd); throw std::runtime_error("native log stream failed"); }
+        llama_log_get(&previous, &previous_data);
+        llama_log_set([](ggml_log_level, const char * text, void * data) {
+            auto * stream = static_cast<FILE *>(data);
+            fputs(text, stream); fflush(stream);
+        }, file);
+    }
+    ~ScopedLog() { llama_log_set(previous, previous_data); fclose(file); }
+    ScopedLog(const ScopedLog &) = delete;
+};
+
 void require(bool condition, const char * message) { if (!condition) throw std::runtime_error(message); }
 struct Backend {
     Backend() { llama_backend_init(); }
@@ -141,6 +159,7 @@ std::string pico_sdk_suite(const std::string & path, const std::string & directo
     json report = {{"schema", 1}, {"pid", getpid()}, {"uid", getuid()}, {"worker_tid", syscall(SYS_gettid)},
                    {"engine", "in-process libllama CPU"}, {"http", false}, {"child_service", false}, {"pass", false}};
     try {
+        ScopedLog log(directory + "/native.log");
         Backend backend;
         {
             auto model = std::make_shared<Model>(path);

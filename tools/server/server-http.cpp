@@ -1,3 +1,6 @@
+#ifdef __OHOS__
+#include "../../harmonyos/inference_admission.h"
+#endif
 #include "common.h"
 #include "http.h"
 #include "server-http.h"
@@ -695,7 +698,7 @@ void server_http_context::get(const std::string & path, const server_http_contex
 
 void server_http_context::post(const std::string & path, const server_http_context::handler_t & handler) const {
     handlers.emplace(path, handler);
-    auto callback = [handler](const httplib::Request & req, httplib::Response & res) {
+    auto callback = [handler, path](const httplib::Request & req, httplib::Response & res) {
         std::string body = req.body;
         std::map<std::string, uploaded_file> files;
 
@@ -735,6 +738,15 @@ void server_http_context::post(const std::string & path, const server_http_conte
             std::move(files),
             req.is_connection_closed
         });
+#ifdef __OHOS__
+        try {
+            request->harmony_admission = harmony_admission::lease::acquire(path, req.is_connection_closed);
+        } catch (const std::exception & error) {
+            res.status = 503;
+            res.set_content(safe_json_to_str(json{{"error", error.what()}}), "application/json");
+            return;
+        }
+#endif
         server_http_res_ptr response = handler(*request);
         process_handler_response(std::move(request), response, res);
     };
