@@ -48,6 +48,7 @@ int main(int argc,char **argv) {
                 self.assertEqual(len(requests),1)
                 self.assertEqual(len(requests[0].read_text().split()),2)
                 requests[0].with_suffix('.ack').write_text('ok\n')
+                assert p.stdout is not None
                 self.assertEqual(p.stdout.readline().strip(),'READY')
                 self.assertTrue(requests[0].exists(),'released while stream still owns request')
                 out,_=p.communicate('\n',timeout=3);self.assertEqual(p.returncode,0,out)
@@ -80,9 +81,12 @@ int main(int argc,char **argv) {
 
 class Preparation(unittest.TestCase):
     def test_real_server_hook_is_idempotent_and_before_compute(self):
-        import sys
-        sys.path.insert(0,str(ROOT/'harmonyos/tools'))
-        from prepare_inference_admission import prepare
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('prepare_admission', ROOT/'harmonyos/tools/prepare_inference_admission.py')
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        prepare = module.prepare
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory);(root/'tools/server').mkdir(parents=True)
             for name in ['server-http.h','server-http.cpp']:shutil.copyfile(ROOT/'tools/server'/name,root/'tools/server'/name)

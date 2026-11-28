@@ -36,6 +36,7 @@ class DiagnosticAnalysis(unittest.TestCase):
     def test_missing_live_sampler_and_nonmonotonic_counters(self):
         path = Path(__file__).resolve().parents[1] / "tools/analyze_bench_diagnostics.py"
         spec = importlib.util.spec_from_file_location("bench_analysis", path)
+        assert spec is not None and spec.loader is not None
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         with tempfile.TemporaryDirectory() as name:
