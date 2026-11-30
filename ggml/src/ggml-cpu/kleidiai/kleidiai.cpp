@@ -597,8 +597,32 @@ static int kleidiai_collect_kernel_chain_common(
     return count;
 }
 
+#if defined(__OHOS__) && defined(__aarch64__)
+ggml_kleidiai_kernels * ggml_kleidiai_kernels_bf16();
+#endif
+
+static int kleidiai_collect_bf16_chain(
+        std::array<ggml_kleidiai_kernels *, GGML_KLEIDIAI_MAX_KERNEL_SLOTS> & out) {
+#if defined(__OHOS__) && defined(__aarch64__) && defined(HWCAP2_BF16)
+    static const bool enabled = [] {
+        const char * mode = getenv("GGML_KLEIDIAI_BF16");
+        return mode && strcmp(mode, "1") == 0 && (getauxval(AT_HWCAP2) & HWCAP2_BF16);
+    }();
+    if (enabled) {
+        out[0] = ggml_kleidiai_kernels_bf16();
+        return 1;
+    }
+#else
+    GGML_UNUSED(out);
+#endif
+    return 0;
+}
+
 static int kleidiai_collect_kernel_chain(const struct ggml_tensor * op,
         std::array<ggml_kleidiai_kernels *, GGML_KLEIDIAI_MAX_KERNEL_SLOTS> & out) {
+    if (op->src[0]->type == GGML_TYPE_BF16) {
+        return kleidiai_collect_bf16_chain(out);
+    }
     ggml_kleidiai_kernels * primary = ggml_kleidiai_select_kernels(ctx.features, op);
     return kleidiai_collect_kernel_chain_common(primary, ctx.features, out,
         [&](cpu_feature mask) { return ggml_kleidiai_select_kernels(mask, op); });
@@ -662,8 +686,9 @@ class tensor_traits : public ggml::cpu::tensor_traits {
         const size_t n = op->src[0]->ne[1];
         const size_t m = op->src[1]->ne[1];
 
-        if (op->src[0]->type == GGML_TYPE_Q4_0 || op->src[0]->type == GGML_TYPE_Q8_0) {
-            const size_t qk = (op->src[0]->type == GGML_TYPE_Q4_0) ? QK4_0 : QK8_0;
+        if (op->src[0]->type == GGML_TYPE_Q4_0 || op->src[0]->type == GGML_TYPE_Q8_0 ||
+            op->src[0]->type == GGML_TYPE_BF16) {
+            const size_t qk = kleidiai_get_block_args(op->src[0]->type).pack_bl;
 
             size_t cursor = 0;
             bool any_slot = false;
@@ -789,7 +814,8 @@ class tensor_traits : public ggml::cpu::tensor_traits {
 
     bool compute_forward(struct ggml_compute_params * params, struct ggml_tensor * dst) override {
         if (dst->op == GGML_OP_MUL_MAT) {
-            if (dst->src[0]->type == GGML_TYPE_Q4_0 || dst->src[0]->type == GGML_TYPE_Q8_0) {
+            if (dst->src[0]->type == GGML_TYPE_Q4_0 || dst->src[0]->type == GGML_TYPE_Q8_0 ||
+                dst->src[0]->type == GGML_TYPE_BF16) {
                 return compute_forward_qx(params, dst);
             } else if (dst->src[0]->type == GGML_TYPE_F32) {
                 return compute_forward_f32(params, dst);
@@ -1107,7 +1133,7 @@ class tensor_traits : public ggml::cpu::tensor_traits {
     }
 
     bool compute_forward_qx(struct ggml_compute_params * params, struct ggml_tensor * dst) {
-        GGML_ASSERT(dst->src[0]->type == GGML_TYPE_Q4_0 || dst->src[0]->type == GGML_TYPE_Q8_0);
+        GGML_ASSERT(dst->src[0]->type == GGML_TYPE_Q4_0 || dst->src[0]->type == GGML_TYPE_Q8_0 || dst->src[0]->type == GGML_TYPE_BF16);
 
         const ggml_tensor * src0 = dst->src[0];
         const ggml_tensor * src1 = dst->src[1];
@@ -1564,7 +1590,7 @@ class tensor_traits : public ggml::cpu::tensor_traits {
 
 public:
     int repack(struct ggml_tensor * tensor, const void * data, size_t data_size) {
-        GGML_ASSERT(tensor->type == GGML_TYPE_Q4_0 || tensor->type == GGML_TYPE_Q8_0 || tensor->type == GGML_TYPE_F32);
+        GGML_ASSERT(tensor->type == GGML_TYPE_Q4_0 || tensor->type == GGML_TYPE_Q8_0 || tensor->type == GGML_TYPE_F32 || tensor->type == GGML_TYPE_BF16);
         const size_t n = tensor->ne[1];
         const size_t k = tensor->ne[0];
 
@@ -1584,7 +1610,8 @@ public:
         std::array<ggml_kleidiai_kernels *, GGML_KLEIDIAI_MAX_KERNEL_SLOTS> kernel_chain;
         const bool want_q8 = tensor->type == GGML_TYPE_Q8_0;
         const bool want_f32 = tensor->type == GGML_TYPE_F32;
-        const int slot_total = want_f32 ? kleidiai_collect_f32_chain(kernel_chain)
+        const int slot_total = tensor->type == GGML_TYPE_BF16 ? kleidiai_collect_bf16_chain(kernel_chain) :
+                               want_f32 ? kleidiai_collect_f32_chain(kernel_chain)
                                         : want_q8 ? kleidiai_collect_q8_chain(kernel_chain)
                                                   : kleidiai_collect_q4_chain(kernel_chain);
         const bool allow_fallback = kleidiai_pack_fallback_allowed();
@@ -1660,7 +1687,7 @@ public:
             const ggml_type rhs_type = kernels->rhs_type;
             const size_t block_len = rhs_type == GGML_TYPE_Q8_0 ? QK8_0 :
                                      rhs_type == GGML_TYPE_Q4_0 ? QK4_0 :
-                                     rhs_type == GGML_TYPE_F32 ? 0 : SIZE_MAX;
+                                     (rhs_type == GGML_TYPE_F32 || rhs_type == GGML_TYPE_BF16) ? 0 : SIZE_MAX;
             if (block_len == SIZE_MAX) {
                 continue;
             }
@@ -1684,6 +1711,24 @@ public:
                 rhs_info->pack_func_ex(1, n, k, nr, kr, sr, 0, 0,
                                        qdata.data(), nullptr, scales.data(),
                                        dst_ptr, 0, &params);
+            } else if (rhs_type == GGML_TYPE_BF16) {
+                // Both Neon kernels consume the same 12-column RHS packing.
+                // Convert one panel at a time to bound temporary memory.
+                std::vector<float> panel(k * nr);
+                const auto * input = static_cast<const ggml_bf16_t *>(data);
+                const size_t input_stride = tensor->nb[1] / sizeof(ggml_bf16_t);
+                const size_t panel_bytes = rhs_info->packed_size_ex(nr, k, nr, kr, 0);
+                for (size_t col = 0; col < n; col += nr) {
+                    const size_t width = std::min(n - col, nr);
+                    for (size_t row = 0; row < k; ++row) {
+                        for (size_t j = 0; j < width; ++j) {
+                            panel[row * nr + j] = GGML_BF16_TO_FP32(input[(col + j) * input_stride + row]);
+                        }
+                    }
+                    rhs_info->pack_func_ex(1, width, k, nr, kr, sr, 0, nr * sizeof(float),
+                                           panel.data(), nullptr, nullptr,
+                                           dst_ptr + (col / nr) * panel_bytes, 0, nullptr);
+                }
             } else if (rhs_type == GGML_TYPE_F32) {
                 rhs_info->pack_func_ex(1, n, k, nr, kr, sr, 0, tensor->nb[1],
                                        data, bias.data(), nullptr,
@@ -1762,7 +1807,7 @@ static size_t ggml_backend_cpu_kleidiai_buffer_type_get_alignment(ggml_backend_b
 static size_t ggml_backend_cpu_kleidiai_buffer_type_get_alloc_size(ggml_backend_buffer_type_t buft, const struct ggml_tensor * tensor) {
     GGML_UNUSED(buft);
 
-    if (tensor->type != GGML_TYPE_Q4_0 && tensor->type != GGML_TYPE_Q8_0 && tensor->type != GGML_TYPE_F32) {
+    if (tensor->type != GGML_TYPE_Q4_0 && tensor->type != GGML_TYPE_Q8_0 && tensor->type != GGML_TYPE_F32 && tensor->type != GGML_TYPE_BF16) {
         return ggml_nbytes(tensor);
     }
 
@@ -1775,7 +1820,8 @@ static size_t ggml_backend_cpu_kleidiai_buffer_type_get_alloc_size(ggml_backend_
     std::array<ggml_kleidiai_kernels *, GGML_KLEIDIAI_MAX_KERNEL_SLOTS> kernel_chain;
     const bool want_q8 = tensor->type == GGML_TYPE_Q8_0;
     const bool want_f32 = tensor->type == GGML_TYPE_F32;
-    const int slot_total = want_f32 ? kleidiai_collect_f32_chain(kernel_chain)
+    const int slot_total = tensor->type == GGML_TYPE_BF16 ? kleidiai_collect_bf16_chain(kernel_chain) :
+                               want_f32 ? kleidiai_collect_f32_chain(kernel_chain)
                                     : want_q8 ? kleidiai_collect_q8_chain(kernel_chain)
                                               : kleidiai_collect_q4_chain(kernel_chain);
     const bool allow_fallback = kleidiai_pack_fallback_allowed();
@@ -1798,7 +1844,7 @@ static size_t ggml_backend_cpu_kleidiai_buffer_type_get_alloc_size(ggml_backend_
         const ggml_type rhs_type = kernels->rhs_type;
         const size_t block_len = rhs_type == GGML_TYPE_Q4_0 ? QK4_0 :
                                  rhs_type == GGML_TYPE_Q8_0 ? QK8_0 :
-                                 rhs_type == GGML_TYPE_F32 ? 0 : SIZE_MAX;
+                                 (rhs_type == GGML_TYPE_F32 || rhs_type == GGML_TYPE_BF16) ? 0 : SIZE_MAX;
         if (block_len == SIZE_MAX) {
             continue;
         }
@@ -1825,6 +1871,14 @@ class extra_buffer_type : ggml::cpu::extra_buffer_type {
             (ggml_n_dims(op->src[0]) == 2) &&
             op->src[0]->buffer->buft->context == this &&
             slot_total > 0;
+
+        if (op->src[0]->type == GGML_TYPE_BF16) {
+            return src0_is_kleidiai && op->op == GGML_OP_MUL_MAT &&
+                ggml_is_contiguous(op->src[0]) && ggml_is_contiguous(op->src[1]) &&
+                ggml_is_contiguous(op) && op->src[1]->type == GGML_TYPE_F32 &&
+                op->src[1]->ne[3] == 1 && op->type == GGML_TYPE_F32 &&
+                (!op->src[1]->buffer || ggml_backend_buft_is_host(op->src[1]->buffer->buft));
+        }
 
         if ((op->op == GGML_OP_MUL_MAT || op->op == GGML_OP_GET_ROWS) &&
             (op->src[0]->type == GGML_TYPE_Q4_0 || op->src[0]->type == GGML_TYPE_Q8_0 || op->src[0]->type == GGML_TYPE_F32) &&

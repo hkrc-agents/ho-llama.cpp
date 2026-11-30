@@ -37,3 +37,7 @@ python3 -m unittest discover -s harmonyos/tests -v
 ```
 
 Do not assume that every device or every permitted core supports the build machine's ISA. `--cpu-arch` does not perform runtime feature dispatch. The existing default remains portable to the configured target baseline. BF16 kernel implementation is a separate optimization from this scheduling policy.
+
+For the experimental ARM64 OHOS KleidiAI build, `GGML_KLEIDIAI_BF16=1` before model load enables packed BF16 weights on devices reporting `HWCAP2_BF16`. Contiguous BF16 weight matrices with FP32 activations can use Neon DOT for single-row projections and Neon MMLA for batches. Both share the packed weight layout and use the GGML worker queue for output columns. The experimental path produces FP32 outputs and uses FP32 accumulators. Existing BF16 dispatch remains the default.
+
+On HPR-W72, retain GGML's Arm Neon path for FP16, including decode. The existing KleidiAI FP16 dispatch requires SME2, which was unavailable in the device test. Consider a separate FP16 Neon GEMM candidate only after same-model prefill, decode and numerical comparisons. Keep the measured BF16 KleidiAI path opt-in pending broader generation quality validation. The device experiment uses BLAS disabled.

@@ -1099,3 +1099,64 @@ ggml_kleidiai_kernels * ggml_kleidiai_select_kernels_f32(cpu_feature features) {
     }
     return kernels;
 }
+
+#if defined(__OHOS__) && defined(__aarch64__)
+#include "kai/ukernels/matmul/matmul_clamp_f32_bf16p_bf16p/kai_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla.h"
+#include "kai/ukernels/matmul/pack/kai_lhs_quant_pack_bf16p8x4_f32_neon.h"
+#include "kai/ukernels/matmul/matmul_clamp_f32_bf16p_bf16p/kai_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot.h"
+#include "kai/ukernels/matmul/pack/kai_lhs_quant_pack_bf16p1x4_f32_neon.h"
+#include "kai/ukernels/matmul/pack/kai_rhs_quant_pack_kxn_bf16p12x4biasf32_f32_neon.h"
+
+ggml_kleidiai_kernels * ggml_kleidiai_kernels_bf16() {
+    static ggml_kleidiai_kernels kernels = [] {
+        ggml_kleidiai_kernels result{};
+        result.gemm = {
+            kai_get_m_step_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla,
+            kai_get_n_step_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla,
+            kai_get_mr_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla,
+            kai_get_nr_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla,
+            kai_get_kr_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla,
+            kai_get_sr_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla,
+            kai_get_dst_offset_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla,
+            kai_get_dst_size_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla,
+            &kernel_offs_fn2<kai_get_lhs_packed_offset_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla>,
+            &kernel_offs_fn2<kai_get_rhs_packed_offset_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla>,
+            &kernel_run_fn10<kai_run_matmul_clamp_f32_bf16p8x4_bf16p12x4b_8x12_neon_mmla>,
+        };
+        result.gemm_lhs_info = {
+            kai_get_lhs_offset_lhs_quant_pack_bf16p8x4_f32_neon,
+            &lhs_offs_fn5<kai_get_lhs_packed_offset_lhs_quant_pack_bf16p8x4_f32_neon>,
+            &lhs_ps_fn5<kai_get_lhs_packed_size_lhs_quant_pack_bf16p8x4_f32_neon>,
+            &lhs_pack_void_fn9<kai_run_lhs_quant_pack_bf16p8x4_f32_neon>,
+        };
+        result.gemv = {
+            kai_get_m_step_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot,
+            kai_get_n_step_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot,
+            kai_get_mr_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot,
+            kai_get_nr_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot,
+            kai_get_kr_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot,
+            kai_get_sr_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot,
+            kai_get_dst_offset_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot,
+            kai_get_dst_size_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot,
+            &kernel_offs_fn2<kai_get_lhs_packed_offset_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot>,
+            &kernel_offs_fn2<kai_get_rhs_packed_offset_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot>,
+            &kernel_run_fn10<kai_run_matmul_clamp_f32_bf16p1x4_bf16p12x4b_1x36_neon_dot>,
+        };
+        result.gemv_lhs_info = {
+            kai_get_lhs_offset_lhs_quant_pack_bf16p1x4_f32_neon,
+            &lhs_offs_fn5<kai_get_lhs_packed_offset_lhs_quant_pack_bf16p1x4_f32_neon>,
+            &lhs_ps_fn5<kai_get_lhs_packed_size_lhs_quant_pack_bf16p1x4_f32_neon>,
+            &lhs_pack_void_fn9<kai_run_lhs_quant_pack_bf16p1x4_f32_neon>,
+        };
+        result.rhs_info.packed_size_ex = [](size_t n, size_t k, size_t nr, size_t kr, size_t) {
+            return kai_get_rhs_packed_size_rhs_quant_pack_kxn_bf16p12x4biasf32_f32_neon(n, k, nr, kr);
+        };
+        result.rhs_info.pack_func_ex = &rhs_pack_fn13<kai_run_rhs_quant_pack_kxn_bf16p12x4biasf32_f32_neon>;
+        result.rhs_type = GGML_TYPE_BF16;
+        result.lhs_type = GGML_TYPE_F32;
+        result.op_type = GGML_TYPE_F32;
+        return result;
+    }();
+    return &kernels;
+}
+#endif
