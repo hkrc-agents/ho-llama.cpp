@@ -73,3 +73,5 @@ Verify actual native worker placement on each target, not just API return codes.
 In particular, avoiding Nap does not itself remove the ordinary background CPU
 restriction. Preserve request cancellation and record permission failures, actual
 resource groups and global focused-window ownership in device acceptance tests.
+
+See [experimental CPU scheduling](../CPU_SCHEDULING.md) for model-independent active thread limits, dynamic matrix tasks, affinity verification and background/Nap behavior.

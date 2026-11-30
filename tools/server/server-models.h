@@ -112,6 +112,11 @@ struct server_lru_sched; // defined in server-models.cpp
 struct server_monitor;   // defined in server-models.cpp
 
 struct server_models {
+#ifdef __OHOS__
+    std::string thread_budget_directory;
+    std::map<int, unsigned> thread_budget_counts;
+    void change_thread_budget(int port, bool begin);
+#endif
     friend struct server_models_routes;
     friend struct server_lru_sched;
     friend struct server_monitor;

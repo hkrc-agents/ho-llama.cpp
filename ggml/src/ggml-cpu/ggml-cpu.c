@@ -1,3 +1,6 @@
+#if defined(__OHOS__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #define _CRT_SECURE_NO_DEPRECATE // Disables "unsafe" warnings on Windows
 #define _USE_MATH_DEFINES // For M_PI on MSVC
 
@@ -15,6 +18,9 @@
 #include "ggml.h"
 #include "common.h"
 #include "tiled/tiled.h"
+#ifdef __OHOS__
+#include "harmony-policy.h"
+#endif
 
 #if defined(_MSC_VER) || defined(__MINGW32__)
 #include <malloc.h> // using malloc.h with MSC/MINGW
@@ -502,6 +508,12 @@ struct ggml_threadpool {
     uint32_t     poll;        // Polling level (0 - no polling)
 
     enum ggml_status ec;
+#ifdef __OHOS__
+    struct harmony_topology harmony_topology;
+    struct harmony_search harmony_search[4];
+    unsigned harmony_cursor;
+    int harmony_mode;
+#endif
 };
 
 // Per-thread state
@@ -1424,6 +1436,9 @@ UseGgmlGemm2:;
     // distribute the work across the inner or outer loop based on which one is larger
     // The number of chunks in the 0/1 dim.
     // CEIL(nr0/chunk_size)
+#ifdef __OHOS__
+    if (params->threadpool->harmony_mode) chunk_size = harmony_chunk_size(chunk_size, nr0, nr1, nth);
+#endif
     int64_t nchunk0 = (nr0 + chunk_size - 1) / chunk_size;
     int64_t nchunk1 = (nr1 + chunk_size - 1) / chunk_size;
 
@@ -1695,7 +1710,10 @@ static void ggml_compute_forward_mul_mat_id(
         // disable for NUMA
         const bool disable_chunking = ggml_is_numa();
 
-        int64_t nchunk0 = (nr0 + chunk_size - 1) / chunk_size;
+    #ifdef __OHOS__
+    if (params->threadpool->harmony_mode) chunk_size = harmony_chunk_size(chunk_size, nr0, nr1, nth);
+#endif
+    int64_t nchunk0 = (nr0 + chunk_size - 1) / chunk_size;
         int64_t nchunk1 = (nr1 + chunk_size - 1) / chunk_size;
 
         if (nchunk0 * nchunk1 < nth * 4 || disable_chunking) {
@@ -2607,9 +2625,30 @@ static bool ggml_thread_apply_priority(int32_t prio) {
 #include <sys/resource.h>
 
 static bool ggml_thread_apply_affinity(const bool * mask) {
+#ifdef __OHOS__
+    cpu_set_t requested, original, effective;
+    CPU_ZERO(&requested);
+    CPU_ZERO(&original);
+    CPU_ZERO(&effective);
+    for (int cpu = 0; cpu < GGML_MAX_N_THREADS && cpu < CPU_SETSIZE; ++cpu) {
+        if (mask[cpu]) CPU_SET(cpu, &requested);
+    }
+    if (CPU_COUNT(&requested) == 0 || syscall(SYS_sched_getaffinity, 0, sizeof(original), &original) < 0) return false;
+    if (syscall(SYS_sched_setaffinity, 0, sizeof(requested), &requested) != 0) {
+        fprintf(stderr, "warn: OHOS thread affinity failed: %s\n", strerror(errno));
+        return false;
+    }
+    if (syscall(SYS_sched_getaffinity, 0, sizeof(effective), &effective) < 0 || memcmp(&effective, &requested, sizeof(effective)) != 0) {
+        syscall(SYS_sched_setaffinity, 0, sizeof(original), &original);
+        fprintf(stderr, "warn: OHOS thread affinity readback differs; restored previous mask\n");
+        return false;
+    }
+    return true;
+#else
     // Not supported on Apple platforms
     UNUSED(mask);
     return true;
+#endif
 }
 
 static bool ggml_thread_apply_priority(int32_t prio) {
@@ -3210,7 +3249,12 @@ static inline bool ggml_graph_compute_poll_for_work(struct ggml_compute_state * 
 
     // This seems to make 0 ... 100 a decent range for polling level across modern processors.
     // Perhaps, we can adjust it dynamically based on load and things.
+#ifdef __OHOS__
+    const int active = atomic_load_explicit(&threadpool->n_graph, memory_order_relaxed) & GGML_THREADPOOL_N_THREADS_MASK;
+    const uint64_t n_rounds = harmony_poll_rounds(threadpool->poll, state->ith, active);
+#else
     const uint64_t n_rounds = 1024UL * 128 * threadpool->poll;
+#endif
 
     for (uint64_t i=0; !ggml_graph_compute_thread_ready(state) && i < n_rounds; i++) {
         // No new work. Keep polling.
@@ -3333,6 +3377,12 @@ static struct ggml_threadpool * ggml_threadpool_new_impl(
         threadpool->poll             = tpp->poll;
         threadpool->prio             = tpp->prio;
         threadpool->ec               = GGML_STATUS_SUCCESS;
+#ifdef __OHOS__
+        memset(&threadpool->harmony_topology, 0, sizeof(threadpool->harmony_topology));
+        memset(&threadpool->harmony_search, 0, sizeof(threadpool->harmony_search));
+        threadpool->harmony_cursor = 0;
+        threadpool->harmony_mode = 0;
+#endif
     }
 
     // Allocate and init workers state
@@ -3399,6 +3449,11 @@ enum ggml_status ggml_graph_compute(struct ggml_cgraph * cgraph, struct ggml_cpl
     struct ggml_threadpool * threadpool = cplan->threadpool;
 
     bool disposable_threadpool = false;
+#ifdef __OHOS__
+    bool harmony_measure = false;
+    int64_t harmony_begin = 0, harmony_columns = 0;
+    struct harmony_search * harmony_current = NULL;
+#endif
 
     if (threadpool == NULL) {
         //GGML_PRINT_DEBUG("Threadpool is not specified. Will create a disposable threadpool : n_threads %d\n", n_threads);
@@ -3446,6 +3501,46 @@ enum ggml_status ggml_graph_compute(struct ggml_cgraph * cgraph, struct ggml_cpl
         n_threads = threadpool->n_threads;
     }
 
+#ifdef __OHOS__
+    threadpool->harmony_mode = harmony_policy_mode(getenv("GGML_HARMONY_SCHED"));
+    if (threadpool->harmony_mode == 5) {
+        n_threads = harmony_managed_threads(&threadpool->harmony_topology, n_threads);
+    } else if (threadpool->harmony_mode >= 2) {
+        n_threads = harmony_active_threads(&threadpool->harmony_topology, n_threads,
+                threadpool->harmony_mode == 4 ? HARMONY_PHYSICAL : HARMONY_LOGICAL);
+    }
+    if (threadpool->harmony_mode == 3) {
+        int physical = harmony_active_threads(&threadpool->harmony_topology, n_threads, false);
+        if (threadpool->harmony_topology.allowed_count > 0) n_threads = MIN(n_threads, threadpool->harmony_topology.allowed_count);
+        bool constrained = false;
+        const uint64_t resource_key = harmony_group_key(threadpool->harmony_topology.resource_key, &constrained);
+        if (constrained) n_threads = MIN(n_threads, physical);
+        for (int i = 0; i < cgraph->n_nodes; ++i) {
+            const struct ggml_tensor * node = cgraph->nodes[i];
+            if (node->op != GGML_OP_MUL_MAT && node->op != GGML_OP_MUL_MAT_ID) continue;
+            {
+                harmony_columns = node->src[1]->ne[1];
+                uint64_t key = resource_key;
+                key ^= (uint64_t) cgraph->n_nodes * UINT64_C(1099511628211);
+                key ^= (uint64_t) node->src[0]->ne[0] * UINT64_C(14029467366897019727);
+                key ^= (uint64_t) node->src[0]->ne[1] ^ (uint64_t) node->src[0]->type;
+                key ^= (uint64_t) harmony_columns * UINT64_C(11400714785074694791);
+                for (int slot = 0; slot < 4; ++slot) {
+                    if (threadpool->harmony_search[slot].size && threadpool->harmony_search[slot].key == key) {
+                        harmony_current = &threadpool->harmony_search[slot];
+                        break;
+                    }
+                }
+                if (!harmony_current) harmony_current = &threadpool->harmony_search[threadpool->harmony_cursor++ % 4];
+                n_threads = harmony_search_choose(harmony_current, key, n_threads, physical);
+                harmony_measure = true;
+                harmony_begin = ggml_time_us();
+            }
+            break;
+        }
+    }
+#endif
+
     // Kick all threads to start the new graph
     ggml_graph_compute_kickoff(threadpool, n_threads);
 
@@ -3457,6 +3552,14 @@ enum ggml_status ggml_graph_compute(struct ggml_cgraph * cgraph, struct ggml_cpl
     clear_numa_thread_affinity();
 
     enum ggml_status ret = threadpool->ec;
+#ifdef __OHOS__
+    if (harmony_measure && ret == GGML_STATUS_SUCCESS) {
+        harmony_search_record(harmony_current, ggml_time_us() - harmony_begin);
+        if (harmony_current->steady == 1 && getenv("GGML_HARMONY_TRACE")) {
+            fprintf(stderr, "harmony-cpu: learned threads=%d ceiling=%d graph_cols=%" PRId64 "\n", harmony_current->candidate[harmony_current->best], harmony_current->candidate[0], harmony_columns);
+        }
+    }
+#endif
 
     if (disposable_threadpool) {
         ggml_threadpool_free(threadpool);

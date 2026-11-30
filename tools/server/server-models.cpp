@@ -26,6 +26,8 @@
 #include <chrono>
 #include <queue>
 #include <filesystem>
+#include <fstream>
+#include <set>
 #include <random>
 #include <sstream>
 #include <cstring>
@@ -583,7 +585,41 @@ server_models::server_models(
     debug_fake_timing = !common_get_env("LLAMA_SERVER_DEBUG_FAKE_TIMING").empty();
 }
 
-server_models::~server_models() = default;
+server_models::~server_models() {
+#ifdef __OHOS__
+    if (!thread_budget_directory.empty()) {
+        std::error_code error;
+        std::filesystem::remove_all(thread_budget_directory, error);
+    }
+#endif
+}
+
+#ifdef __OHOS__
+void server_models::change_thread_budget(int port, bool begin) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (thread_budget_directory.empty()) return;
+    auto it = thread_budget_counts.find(port);
+    if (begin) {
+        ++thread_budget_counts[port];
+    } else if (it != thread_budget_counts.end() && --it->second == 0) {
+        thread_budget_counts.erase(it);
+    }
+    unsigned total = 0;
+    for (const auto & entry : thread_budget_counts) total += entry.second;
+    const std::string path = thread_budget_directory + "/counts";
+    const std::string temp = path + ".tmp";
+    std::ofstream snapshot(temp, std::ios::trunc);
+    for (const auto & entry : thread_budget_counts) {
+        snapshot << entry.first << ' ' << entry.second << ' ' << total << '\n';
+    }
+    snapshot.close();
+    if (!snapshot || std::rename(temp.c_str(), path.c_str()) != 0) {
+        std::remove(path.c_str());
+        std::remove(temp.c_str());
+        SRV_WRN("%s", "failed to publish Router CPU thread budget\n");
+    }
+}
+#endif
 
 void server_models::instance_t::request_exit() const {
     request_child_exit(*subproc);
@@ -1158,6 +1194,27 @@ void server_models::load(const std::string & name, const load_options & opts) {
         std::vector<std::string> child_args = inst.meta.args; // copy
         std::vector<std::string> child_env  = base_env; // copy
         child_env.push_back("LLAMA_SERVER_ROUTER_PORT=" + std::to_string(base_params.port));
+#ifdef __OHOS__
+        if (thread_budget_directory.empty()) {
+            std::error_code error;
+            const auto temp = std::filesystem::temp_directory_path(error);
+            if (!error) {
+                std::string pattern = (temp / "llama-thread-budget-XXXXXX").string();
+                if (::mkdtemp(pattern.data())) thread_budget_directory = std::move(pattern);
+            }
+        }
+        if (!thread_budget_directory.empty()) {
+            const auto set_child_env = [&](const std::string & key, const std::string & value) {
+                child_env.erase(std::remove_if(child_env.begin(), child_env.end(), [&](const std::string & item) {
+                    return item.compare(0, key.size() + 1, key + "=") == 0;
+                }), child_env.end());
+                child_env.push_back(key + "=" + value);
+            };
+            set_child_env("GGML_HARMONY_SCHED", "managed");
+            set_child_env("GGML_HARMONY_BUDGET_FILE", thread_budget_directory + "/counts");
+            set_child_env("GGML_HARMONY_BUDGET_ID", std::to_string(inst.meta.port));
+        }
+#endif
 
         if (opts.mode == SERVER_CHILD_MODE_DOWNLOAD) {
             inst.meta.status = SERVER_MODEL_STATUS_DOWNLOADING;
@@ -1570,6 +1627,21 @@ server_http_res_ptr server_models::proxy_request(const server_http_req & req, co
     if (!req.query_string.empty()) {
         proxy_path += '?' + req.query_string;
     }
+#ifdef __OHOS__
+    std::shared_ptr<void> budget;
+    static const std::set<std::string> inference_paths = {
+        "/completion", "/completions", "/v1/completions",
+        "/chat/completions", "/v1/chat/completions", "/responses", "/v1/responses",
+        "/audio/transcriptions", "/v1/audio/transcriptions", "/v1/messages", "/infill",
+        "/embedding", "/embeddings", "/v1/embeddings",
+        "/rerank", "/reranking", "/v1/rerank", "/v1/reranking",
+    };
+    if (method == "POST" && inference_paths.count(req.path)) {
+        const int port = meta->port;
+        budget = std::shared_ptr<void>(nullptr, [this, port](void *) { change_thread_budget(port, false); });
+        change_thread_budget(port, true);
+    }
+#endif
     auto proxy = std::make_unique<server_http_proxy>(
             method,
             "http",
@@ -1587,7 +1659,11 @@ server_http_res_ptr server_models::proxy_request(const server_http_req & req, co
             base_params.timeout_write
             );
 
-    proxy->cleanup = [this, name]() {
+    proxy->cleanup = [this, name
+#ifdef __OHOS__
+        , budget = std::move(budget)
+#endif
+    ]() {
         std::unique_lock<std::mutex> lk(mutex);
         auto it = mapping.find(name);
         if (it != mapping.end() && it->second.req_count > 0) {

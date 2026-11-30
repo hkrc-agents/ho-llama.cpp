@@ -1,3 +1,6 @@
+#if defined(__OHOS__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #define GGML_COMMON_IMPL_CPP
 #define GGML_COMMON_DECL_CPP
 #include "ggml-common.h"
@@ -17,6 +20,9 @@
 #include <cstdio>  // for GGML_ASSERT
 
 #include "repack.h"
+#ifdef __OHOS__
+#include "harmony-policy.h"
+#endif
 
 #if defined(__GNUC__)
 #pragma GCC diagnostic ignored "-Woverlength-strings"
@@ -4712,6 +4718,9 @@ template <typename BLOC_TYPE, int64_t INTER_SIZE, int64_t NB_COLS, ggml_type PAR
         const int64_t nr0 = ggml_nrows(op->src[0]);
 
         int     nth_scaled  = nth * 4;
+#ifdef __OHOS__
+        if (harmony_policy_mode(getenv("GGML_HARMONY_SCHED"))) nth_scaled = nth * 8;
+#endif
         int64_t chunk_size0 = (nr0 + nth_scaled - 1) / nth_scaled;
         int64_t nchunk0     = (nr0 + chunk_size0 - 1) / chunk_size0;
 

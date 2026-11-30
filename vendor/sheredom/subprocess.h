@@ -1593,7 +1593,7 @@ cleanup:
   if (process_cwd) {
 #if SUBPROCESS_ADDCHDIR_IS_POSIX
     posix_error = posix_spawn_file_actions_addchdir(&actions, process_cwd);
-#elif !SUBPROCESS_HAVE_CWD
+#elif !SUBPROCESS_HAVE_CWD || defined(__OHOS__)
     posix_error = ENOSYS;
 #else
 #if defined(__APPLE__) && defined(__clang__)

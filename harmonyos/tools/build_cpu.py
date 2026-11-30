@@ -15,9 +15,12 @@ def main():
     p.add_argument('--out', type=Path, required=True)
     p.add_argument('--arch', choices=['x86_64', 'arm64'], default='x86_64')
     p.add_argument('--jobs', type=int, default=4)
+    p.add_argument('--cpu-arch', help='Explicit, target-qualified ARM ISA; no host feature detection')
     p.add_argument('--native-child', action='store_true')
     p.add_argument('--configure-only', action='store_true')
     a = p.parse_args()
+    if a.cpu_arch and a.arch != 'arm64':
+        p.error('--cpu-arch requires --arch arm64')
     a.sdk = a.sdk.resolve()
     a.out = a.out.resolve()
     if a.out.exists():
@@ -33,6 +36,8 @@ def main():
         '-DLLAMA_SUBPROCESS=OFF', '-DLLAMA_BUILD_TESTS=ON', '-DLLAMA_BUILD_TOOLS=ON',
         '-DLLAMA_BUILD_SERVER=ON', '-DLLAMA_BUILD_EXAMPLES=ON', '-DLLAMA_BUILD_APP=OFF',
         '-DLLAMA_BUILD_UI=OFF', '-DLLAMA_BUILD_HTML=OFF', '-DCMAKE_C_FLAGS=-UNDEBUG', '-DCMAKE_CXX_FLAGS=-UNDEBUG']
+    if a.cpu_arch:
+        command.append('-DGGML_CPU_ARM_ARCH=' + a.cpu_arch)
     if a.arch == 'x86_64':
         command += ['-DGGML_' + f + '=OFF' for f in ['AVX', 'AVX2', 'FMA', 'F16C', 'SSE42']]
     if a.native_child:

@@ -1,4 +1,10 @@
+#if defined(__OHOS__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "llama-context.h"
+#ifdef __OHOS__
+#include "../ggml/src/ggml-cpu/harmony-policy.h"
+#endif
 
 #include "ggml.h"
 #include "llama-arch.h"
@@ -2619,7 +2625,17 @@ ggml_status llama_context::graph_compute(
 
     // set the number of threads for all the backends
     for (const auto & set_n_threads_fn : set_n_threads_fns) {
-        set_n_threads_fn.second(set_n_threads_fn.first, n_threads);
+        int active_threads = n_threads;
+#ifdef __OHOS__
+        const int policy = harmony_policy_mode(getenv("GGML_HARMONY_SCHED"));
+        if (set_n_threads_fn.first == backend_cpu && policy >= 2) {
+            static thread_local struct harmony_topology topology = {};
+            active_threads = policy == 5 ? harmony_managed_threads(&topology, n_threads) :
+                    harmony_active_threads(&topology, n_threads,
+                    policy == 4 ? HARMONY_PHYSICAL : (policy == 3 || batched ? HARMONY_LOGICAL : HARMONY_CAPACITY));
+        }
+#endif
+        set_n_threads_fn.second(set_n_threads_fn.first, active_threads);
     }
 
     auto status = ggml_backend_sched_graph_compute_async(sched.get(), gf);

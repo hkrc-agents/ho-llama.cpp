@@ -1,9 +1,9 @@
 name: HarmonyOS host inference policy
 on:
   push:
-    paths: ['harmonyos/**', 'tools/server/server-http.*', '.github/workflows/harmonyos-host-policy.yml']
+    paths: ['harmonyos/**', 'tools/server/server-http.*', 'ggml/src/ggml-cpu/**', 'src/llama-context.cpp', '.github/workflows/harmonyos-host-policy.yml']
   pull_request:
-    paths: ['harmonyos/**', 'tools/server/server-http.*', '.github/workflows/harmonyos-host-policy.yml']
+    paths: ['harmonyos/**', 'tools/server/server-http.*', 'ggml/src/ggml-cpu/**', 'src/llama-context.cpp', '.github/workflows/harmonyos-host-policy.yml']
 permissions:
   contents: read
 jobs:

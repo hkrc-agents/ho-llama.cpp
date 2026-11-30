@@ -103,3 +103,5 @@ permission; network permissions and HNP packages remain rejected.
 
 For host-managed window restoration, concurrent job ownership and cancellation,
 see [SDK host scheduling integration](harmonyos/sdk/README.md#host-scheduling-and-window-integration).
+
+See [experimental CPU scheduling](harmonyos/CPU_SCHEDULING.md) for model-independent active thread limits, dynamic matrix tasks, affinity verification and background/Nap behavior.
