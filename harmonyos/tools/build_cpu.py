@@ -35,7 +35,9 @@ def main():
         '-DGGML_OPENMP=OFF', '-DGGML_NATIVE=OFF', '-DLLAMA_CURL=OFF', '-DLLAMA_OPENSSL=OFF',
         '-DLLAMA_SUBPROCESS=OFF', '-DLLAMA_BUILD_TESTS=ON', '-DLLAMA_BUILD_TOOLS=ON',
         '-DLLAMA_BUILD_SERVER=ON', '-DLLAMA_BUILD_EXAMPLES=ON', '-DLLAMA_BUILD_APP=OFF',
-        '-DLLAMA_BUILD_UI=OFF', '-DLLAMA_BUILD_HTML=OFF', '-DCMAKE_C_FLAGS=-UNDEBUG', '-DCMAKE_CXX_FLAGS=-UNDEBUG']
+        '-DLLAMA_BUILD_UI=OFF', '-DLLAMA_USE_PREBUILT_UI=OFF', '-DLLAMA_BUILD_HTML=OFF', '-DCMAKE_C_FLAGS=-UNDEBUG', '-DCMAKE_CXX_FLAGS=-UNDEBUG']
+    if a.arch == 'arm64':
+        command += ['-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON', '-DCMAKE_INSTALL_RPATH=$ORIGIN;$ORIGIN/../lib']
     if a.cpu_arch:
         command.append('-DGGML_CPU_ARM_ARCH=' + a.cpu_arch)
     if a.arch == 'x86_64':
@@ -66,6 +68,8 @@ def main():
             for f in [SOURCE / 'include/llama.h', *(SOURCE / 'ggml/include').glob('*.h')]:
                 shutil.copy2(f, sdk / 'include' / f.name)
             for f in [build / 'src/libllama.a', *(build / 'ggml/src').glob('libggml*.a')]:
+                shutil.copy2(f, sdk / 'lib' / f.name)
+            for f in (build / 'bin').glob('libggml-*.so'):
                 shutil.copy2(f, sdk / 'lib' / f.name)
             record['built'] = True
             record['binaries'] = {str(f.relative_to(build)): hashlib.sha256(f.read_bytes()).hexdigest()

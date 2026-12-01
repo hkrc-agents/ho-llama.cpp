@@ -27,11 +27,23 @@ def maintained(folder):
                   and not any(part in SKIP for part in p.relative_to(folder).parts))
 
 
+
+def runtime_libraries(build):
+    names = ('libggml-base.so', 'libggml-ohos-portable.so', 'libggml-ohos-tuned.so')
+    paths = [build / 'bin' / name for name in names]
+    if any(p.is_file() for p in paths):
+        if not all(p.is_file() for p in paths):
+            raise ValueError('Incomplete GGML CPU module build')
+        return paths
+    return []
+
 def dependencies(source, libraries):
     files = maintained(EXAMPLE) + maintained(SDK)
     files += [source / 'include/llama.h', source / 'ggml/include/ggml.h']
     files += [libraries / name for name in ('src/libllama.a',
-              'ggml/src/libggml.a', 'ggml/src/libggml-base.a', 'ggml/src/libggml-cpu.a')]
+              'ggml/src/libggml.a', 'ggml/src/libggml-cpu.a')]
+    plugins = runtime_libraries(libraries)
+    files += plugins or [libraries / 'ggml/src/libggml-base.a']
     helper = libraries / 'vendor/hash/libvendor-hash.a'
     if helper.exists():
         files.append(helper)
@@ -108,6 +120,11 @@ def main():
             report.update(runner_commit=commit, dependencies=before)
             app = stage(a.out)
             machine=configure_architecture(app,a.arch)
+            for lib in runtime_libraries(a.libraries):
+                dest = app / 'entry/libs/arm64-v8a' / lib.name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(lib, dest)
+
             env = dict(os.environ, JAVA_HOME=str(a.java), PATH=str(a.java / 'bin') + ':' + os.environ['PATH'],
                        PICO_LLAMA_SOURCE=str(a.source), PICO_LLAMA_BUILD=str(a.libraries),
                        PICO_SDK_EXAMPLE_SOURCE=str(a.out / 'sdk'))

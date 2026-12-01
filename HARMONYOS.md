@@ -26,6 +26,31 @@ Outputs: `build/bin/` CPU CLI/server/bench/quantize and bounded tests, `sdk/incl
 HTTPS and subprocess routing disabled. Build success is not device numerical qualification.
 The standalone native-child entry is optional; it has no application-specific service manager dependency. Do not infer a new public libllama ABI from the SDK wrapper examples.
 
+## ARM64 CPU instruction selection
+
+The default ARM64 HarmonyOS recipe builds a baseline-ISA CPU dispatcher,
+`libggml-base.so` and two alternative CPU modules,
+`libggml-ohos-portable.so` and `libggml-ohos-tuned.so`.
+The first CPU call checks HWCAP/HWCAP2, validates the module ABI and retains the
+selected module for the life of the process. The tuned module uses X90-qualified
+Arm instructions while keeping GGML Q8_0 block scales. The portable module is
+selected when capabilities are missing or the tuned module cannot be loaded.
+
+Package all three shared libraries with the executable or SDK application.
+Set `GGML_OHOS_FORCE_PORTABLE=1` before starting a process to exercise fallback.
+An explicit `--cpu-arch` still builds a single target-specific backend.
+Use `GGML_OHOS_PORTABLE_ONLY=ON` for a portable-only CMake build.
+
+With `HARMONY_NATIVE_SDK` pointing to the native SDK,
+`python3 harmonyos/tests/test_cpu_isa.py` checks capability selection, forced
+fallback, load failure and one-time initialization.
+
+Use the managed thread heuristic for routine throughput benchmarks
+(`GGML_HARMONY_SCHED=managed`). The thread argument is a ceiling. The heuristic
+uses the current physical-core count minus two in the foreground and the
+available physical-core count in the background, with a minimum of one.
+Use fixed thread counts for targeted regression comparisons.
+
 ## ArkTS/NAPI SDK example
 
 ```bash

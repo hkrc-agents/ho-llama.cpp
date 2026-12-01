@@ -189,7 +189,14 @@ if (GGML_BACKEND_DL AND NOT BUILD_SHARED_LIBS)
     message(FATAL_ERROR "GGML_BACKEND_DL requires BUILD_SHARED_LIBS")
 endif()
 
-add_library(ggml-base
+include(ggml-cpu/arch/arm/ohos/enable.cmake)
+if (GGML_OHOS_CPU_PLUGINS)
+    set(ggml_base_type SHARED)
+    set(CMAKE_BUILD_RPATH_USE_ORIGIN ON)
+    list(APPEND CMAKE_BUILD_RPATH "$ORIGIN" "$ORIGIN/../lib" "$ORIGIN/..")
+    list(APPEND CMAKE_INSTALL_RPATH "$ORIGIN" "$ORIGIN/../lib" "$ORIGIN/..")
+endif()
+add_library(ggml-base ${ggml_base_type}
             ../include/ggml.h
             ../include/ggml-alloc.h
             ../include/ggml-backend.h
@@ -208,10 +215,13 @@ add_library(ggml-base
             ggml-quants.h
             gguf.cpp)
 
-set_target_properties(ggml-base PROPERTIES
-    VERSION ${GGML_VERSION}
-    SOVERSION ${GGML_VERSION_MAJOR}
-)
+if (GGML_OHOS_CPU_PLUGINS)
+    # A shared, unversioned base is packaged once for both modules and the host.
+    set_target_properties(ggml-base PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+    set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+else()
+    set_target_properties(ggml-base PROPERTIES VERSION ${GGML_VERSION} SOVERSION ${GGML_VERSION_MAJOR})
+endif()
 
 configure_file(ggml-version.h.in ${CMAKE_CURRENT_BINARY_DIR}/ggml-version.h @ONLY)
 

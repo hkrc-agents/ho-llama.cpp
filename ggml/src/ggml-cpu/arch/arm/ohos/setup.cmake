@@ -1,0 +1,6 @@
+if (GGML_OHOS_CPU_PLUGINS)
+    include(ggml-cpu/arch/arm/ohos/variants.cmake)
+    ggml_ohos_cpu_variants(${GGML_CPU_NAME} "${GGML_CPU_SOURCES}" "${ARCH_FLAGS}" "${ARCH_DEFINITIONS}")
+else()
+    target_sources(${GGML_CPU_NAME} PRIVATE ${GGML_CPU_SOURCES})
+endif()

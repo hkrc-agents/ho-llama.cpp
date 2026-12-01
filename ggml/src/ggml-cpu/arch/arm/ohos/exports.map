@@ -1,0 +1,1 @@
+{ global: ggml_ohos_cpu_entries; local: *; };
