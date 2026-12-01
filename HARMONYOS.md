@@ -36,6 +36,22 @@ selected module for the life of the process. The tuned module uses X90-qualified
 Arm instructions while keeping GGML Q8_0 block scales. The portable module is
 selected when capabilities are missing or the tuned module cannot be loaded.
 
+The tuned module reads compact Q5 weights directly during batched matrix
+multiplication. For Q5_0 and Q5_1 it expands K32 blocks into registers and
+uses I8MM on chunks divisible by four output rows and eight activation rows.
+Q5_1 includes its block minimum times the scaled activation sum. Single-token
+decode and other chunk shapes use the existing GGML dot kernels. Q5_K uses
+the existing compact Q5_K/Q8_K interleaved kernels, including the per-group
+scale and minimum. Dispatch uses the individual tensor type in mixed GGUFs.
+
+To verify mixed-file dispatch on a device, use
+`harmonyos/tests/check_q5_mixed.py instrument` on disposable copies of
+`ggml-cpu.c` and `repack.cpp` for the tuned test backend. Run pp512 with a Q4_K_M file
+containing Q5 projections and pass its GGUF and captured stderr to `check`
+with `--require` for the expected weight names. Run the same backend on a
+Q4_K_M without Q5 tensors using `check --negative`. Use the release backend
+for timings.
+
 Package all three shared libraries with the executable or SDK application.
 Set `GGML_OHOS_FORCE_PORTABLE=1` before starting a process to exercise fallback.
 An explicit `--cpu-arch` still builds a single target-specific backend.

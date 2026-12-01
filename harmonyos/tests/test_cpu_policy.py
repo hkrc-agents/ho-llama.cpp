@@ -130,6 +130,7 @@ int main(void) {
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(subprocess.check_output(['git', 'show', 'HEAD:' + file], cwd=ROOT))
             adapter.prepare(root, ROOT / 'harmonyos')
+            files.append('ggml/src/ggml-cpu/harmony-q5.h')
             before = [(root / file).read_bytes() for file in files]
             self.assertEqual(before, [(ROOT / file).read_bytes() for file in files])
             adapter.prepare(root, ROOT / 'harmonyos')

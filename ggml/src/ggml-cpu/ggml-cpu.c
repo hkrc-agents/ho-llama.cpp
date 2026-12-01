@@ -1173,6 +1173,9 @@ void ggml_set_f32_nd(const struct ggml_tensor * tensor, int i0, int i1, int i2, 
 ////////////////////////////////////////////////////////////////////////////////
 
 // ggml_compute_forward_mul_mat
+#if defined(__OHOS__) && defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+#include "harmony-q5.h"
+#endif
 
 static void ggml_compute_forward_mul_mat_one_chunk(
     const struct ggml_compute_params * params,
@@ -1216,6 +1219,27 @@ static void ggml_compute_forward_mul_mat_one_chunk(
     const int64_t blck_1 = 16;
 
     const size_t src1_col_stride = src1_cont || src1->type != vec_dot_type ? row_size : nb11;
+
+#if defined(__OHOS__) && defined(__aarch64__) && defined(__ARM_FEATURE_MATMUL_INT8)
+    // Q5_K uses its own compact repack kernels. Ordinary Q5_0/Q5_1
+    // weights can feed I8MM directly without allocating a second layout.
+    if ((type == GGML_TYPE_Q5_0 || type == GGML_TYPE_Q5_1) && ne12 == 1 && ne13 == 1 &&
+            (ir0_end - ir0_start) % 4 == 0 && (ir1_end - ir1_start) % 8 == 0) {
+        for (int64_t token = ir1_start; token < ir1_end; token += 8) {
+            for (int64_t row = ir0_start; row < ir0_end; row += 4) {
+                const char * weights = (const char *) src0->data + row * nb01;
+                const char * acts = (const char *) wdata + token * src1_col_stride;
+                char * output = (char *) dst->data + token * nb1 + row * sizeof(float);
+                if (type == GGML_TYPE_Q5_0) {
+                    q5_gemm_4x8(weights, nb01, acts, src1_col_stride, output, nb1, ne00 / QK5_0, false);
+                } else {
+                    q5_gemm_4x8(weights, nb01, acts, src1_col_stride, output, nb1, ne00 / QK5_1, true);
+                }
+            }
+        }
+        return;
+    }
+#endif
 
     // attempt to reduce false-sharing (does not seem to make a difference)
     // 16 * 2, accounting for mmla kernels

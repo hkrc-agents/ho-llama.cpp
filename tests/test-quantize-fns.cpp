@@ -243,6 +243,10 @@ static int test_vec_dot_q(bool verbose) {
     return num_failed;
 }
 
+#if defined(__OHOS__) && defined(__aarch64__)
+#include "harmony-q5-matmul.hpp"
+#endif
+
 int main(int argc, char * argv[]) {
     bool verbose = false;
 
@@ -264,6 +268,9 @@ int main(int argc, char * argv[]) {
 
     num_failed += test_vec_dot_f32(verbose);
     num_failed += test_vec_dot_q(verbose);
+#if defined(__OHOS__) && defined(__aarch64__)
+    num_failed += test_harmony_q5_matmul(verbose);
+#endif
 
     if (num_failed || verbose) {
         printf("%d tests failed\n", num_failed);
