@@ -36,6 +36,20 @@ selected module for the life of the process. The tuned module uses X90-qualified
 Arm instructions while keeping GGML Q8_0 block scales. The portable module is
 selected when capabilities are missing or the tuned module cannot be loaded.
 
+The standalone tools, libllama SDK and Ollama build use the same CPU release
+flags from `harmonyos/tools/prepare_cpu_policy.py`. Ollama starts its packaged
+`lib/ollama/llama-server` as its GGUF runner; the app can also launch that
+executable as an independent service. On ARM64 the GGML thread pool selects
+managed scheduling by default in all three paths. The host can cap its thread
+count and set `GGML_HARMONY_SCHED=off` to disable the resource-aware policy.
+
+Standalone ARM64 builds and the Ollama runner enable KleidiAI for eligible BF16
+matrix multiplications by default. The first build fetches KleidiAI v1.24.0.
+At model load the backend checks the CPU's BF16 capability before packing
+weights. Other weight formats use GGML, including Q8_0 with its K32 scales.
+Set `GGML_KLEIDIAI_BF16=0` before starting the process for a GGML comparison,
+or pass `--no-kleidiai` to the standalone builder to omit the library.
+
 The tuned module reads compact Q5 weights directly during batched matrix
 multiplication. For Q5_0 and Q5_1 it expands K32 blocks into registers and
 uses I8MM on chunks divisible by four output rows and eight activation rows.

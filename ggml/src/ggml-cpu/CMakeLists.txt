@@ -698,6 +698,9 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
         set_target_properties(kleidiai PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
         target_link_libraries(${GGML_CPU_NAME} PRIVATE kleidiai)
+        if (CMAKE_SYSTEM_NAME STREQUAL "OHOS" AND GGML_OHOS_KLEIDIAI_BF16_ONLY)
+            target_compile_definitions(${GGML_CPU_NAME} PRIVATE GGML_OHOS_KLEIDIAI_BF16_ONLY)
+        endif()
 
         target_compile_definitions(${GGML_CPU_NAME} PRIVATE GGML_USE_CPU_KLEIDIAI)
 

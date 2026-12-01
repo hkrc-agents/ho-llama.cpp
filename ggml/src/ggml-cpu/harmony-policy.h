@@ -20,6 +20,9 @@ static inline uint64_t harmony_poll_rounds(uint32_t poll, int worker, int active
 }
 
 static inline int harmony_policy_mode(const char * value) {
+#if defined(__OHOS__) && defined(__aarch64__)
+    if (!value) return 5;
+#endif
     return value && strcmp(value, "managed") == 0 ? 5 :
            value && strcmp(value, "physical") == 0 ? 4 :
            value && strcmp(value, "auto") == 0 ? 3 :

@@ -386,9 +386,11 @@ static void init_kleidiai_context(void) {
         }
 
         // Kernel selection
+#ifndef GGML_OHOS_KLEIDIAI_BF16_ONLY
         ctx.kernels_q4  = ggml_kleidiai_select_kernels_q4_0(ctx.features);
         ctx.kernels_q8  = ggml_kleidiai_select_kernels_q8_0(ctx.features);
         ctx.kernels_f32 = ggml_kleidiai_select_kernels_f32(ctx.features);
+#endif
 
         if (!ctx.kernels_q4) {
             GGML_LOG_INFO("kleidiai: no compatible q4 kernels found for CPU features mask %d\n", (int)ctx.features);
@@ -606,7 +608,12 @@ static int kleidiai_collect_bf16_chain(
 #if defined(__OHOS__) && defined(__aarch64__) && defined(HWCAP2_BF16)
     static const bool enabled = [] {
         const char * mode = getenv("GGML_KLEIDIAI_BF16");
-        return mode && strcmp(mode, "1") == 0 && (getauxval(AT_HWCAP2) & HWCAP2_BF16);
+#ifdef GGML_OHOS_KLEIDIAI_BF16_ONLY
+        const bool requested = !mode || strcmp(mode, "1") == 0;
+#else
+        const bool requested = mode && strcmp(mode, "1") == 0;
+#endif
+        return requested && (getauxval(AT_HWCAP2) & HWCAP2_BF16);
     }();
     if (enabled) {
         out[0] = ggml_kleidiai_kernels_bf16();
@@ -623,9 +630,13 @@ static int kleidiai_collect_kernel_chain(const struct ggml_tensor * op,
     if (op->src[0]->type == GGML_TYPE_BF16) {
         return kleidiai_collect_bf16_chain(out);
     }
+#ifdef GGML_OHOS_KLEIDIAI_BF16_ONLY
+    return 0;
+#else
     ggml_kleidiai_kernels * primary = ggml_kleidiai_select_kernels(ctx.features, op);
     return kleidiai_collect_kernel_chain_common(primary, ctx.features, out,
         [&](cpu_feature mask) { return ggml_kleidiai_select_kernels(mask, op); });
+#endif
 }
 
 static int kleidiai_collect_q4_chain(std::array<ggml_kleidiai_kernels *, GGML_KLEIDIAI_MAX_KERNEL_SLOTS> & out) {

@@ -14,6 +14,8 @@ target_compile_options(pico-sdk-example PRIVATE -Wall -Wextra -Werror -Wno-unuse
 set(ggml_base "${PICO_LLAMA_BUILD}/ggml/src/libggml-base.a")
 if(EXISTS "${PICO_LLAMA_BUILD}/bin/libggml-ohos-portable.so")
   set(ggml_base "${PICO_LLAMA_BUILD}/bin/libggml-base.so")
+elseif(EXISTS "${PICO_LLAMA_BUILD}/_deps/kleidiai-build/libkleidiai.a")
+  set(kleidiai "${PICO_LLAMA_BUILD}/_deps/kleidiai-build/libkleidiai.a")
 endif()
 target_link_libraries(pico-sdk-example PUBLIC
   -Wl,--start-group
@@ -21,6 +23,7 @@ target_link_libraries(pico-sdk-example PUBLIC
   "${PICO_LLAMA_BUILD}/ggml/src/libggml.a"
   "${PICO_LLAMA_BUILD}/ggml/src/libggml-cpu.a"
   "${ggml_base}"
+  ${kleidiai}
   -Wl,--end-group pthread dl m)
 # The matched Ollama runner adds a hash helper; ordinary upstream llama.cpp
 # does not. Do not make that downstream archive a dependency of a plain SDK.

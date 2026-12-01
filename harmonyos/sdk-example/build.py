@@ -44,6 +44,9 @@ def dependencies(source, libraries):
               'ggml/src/libggml.a', 'ggml/src/libggml-cpu.a')]
     plugins = runtime_libraries(libraries)
     files += plugins or [libraries / 'ggml/src/libggml-base.a']
+    kleidiai = libraries / '_deps/kleidiai-build/libkleidiai.a'
+    if not plugins and kleidiai.is_file():
+        files.append(kleidiai)
     helper = libraries / 'vendor/hash/libvendor-hash.a'
     if helper.exists():
         files.append(helper)

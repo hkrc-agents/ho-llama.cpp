@@ -7,6 +7,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+from prepare_cpu_policy import cpu_release_flags
+
 SOURCE = Path(__file__).resolve().parents[2]
 
 def main():
@@ -16,6 +18,7 @@ def main():
     p.add_argument('--arch', choices=['x86_64', 'arm64'], default='x86_64')
     p.add_argument('--jobs', type=int, default=4)
     p.add_argument('--cpu-arch', help='Explicit, target-qualified ARM ISA; no host feature detection')
+    p.add_argument('--no-kleidiai', action='store_true', help='Build without the ARM64 BF16 backend')
     p.add_argument('--native-child', action='store_true')
     p.add_argument('--configure-only', action='store_true')
     a = p.parse_args()
@@ -31,8 +34,8 @@ def main():
     command = ['cmake', '-S', str(SOURCE), '-B', str(build), '-G', ('Ninja' if shutil.which('ninja') else 'Unix Makefiles'),
         '-DCMAKE_TOOLCHAIN_FILE=' + str(a.sdk / 'build/cmake/ohos.toolchain.cmake'),
         '-DOHOS_ARCH=' + abi, '-DOHOS_STL=c++_static', '-DCMAKE_BUILD_TYPE=Release',
-        '-DCMAKE_POSITION_INDEPENDENT_CODE=ON', '-DBUILD_SHARED_LIBS=OFF',
-        '-DGGML_OPENMP=OFF', '-DGGML_NATIVE=OFF', '-DLLAMA_CURL=OFF', '-DLLAMA_OPENSSL=OFF',
+        '-DCMAKE_POSITION_INDEPENDENT_CODE=ON', *cpu_release_flags(a.arch, a.no_kleidiai),
+        '-DLLAMA_CURL=OFF', '-DLLAMA_OPENSSL=OFF',
         '-DLLAMA_SUBPROCESS=OFF', '-DLLAMA_BUILD_TESTS=ON', '-DLLAMA_BUILD_TOOLS=ON',
         '-DLLAMA_BUILD_SERVER=ON', '-DLLAMA_BUILD_EXAMPLES=ON', '-DLLAMA_BUILD_APP=OFF',
         '-DLLAMA_BUILD_UI=OFF', '-DLLAMA_USE_PREBUILT_UI=OFF', '-DLLAMA_BUILD_HTML=OFF', '-DCMAKE_C_FLAGS=-UNDEBUG', '-DCMAKE_CXX_FLAGS=-UNDEBUG']
@@ -40,8 +43,6 @@ def main():
         command += ['-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON', '-DCMAKE_INSTALL_RPATH=$ORIGIN;$ORIGIN/../lib']
     if a.cpu_arch:
         command.append('-DGGML_CPU_ARM_ARCH=' + a.cpu_arch)
-    if a.arch == 'x86_64':
-        command += ['-DGGML_' + f + '=OFF' for f in ['AVX', 'AVX2', 'FMA', 'F16C', 'SSE42']]
     if a.native_child:
         command += ['-DCMAKE_PROJECT_INCLUDE=' + str(SOURCE / 'harmonyos/native-server/native_server.cmake')]
     commands = [command]
@@ -71,6 +72,10 @@ def main():
                 shutil.copy2(f, sdk / 'lib' / f.name)
             for f in (build / 'bin').glob('libggml-*.so'):
                 shutil.copy2(f, sdk / 'lib' / f.name)
+            kleidiai = build / '_deps/kleidiai-build/libkleidiai.a'
+            if kleidiai.is_file():
+                shutil.copy2(kleidiai, sdk / 'lib' / kleidiai.name)
+                shutil.copytree(build / '_deps/kleidiai-src/LICENSES', sdk / 'licenses/KleidiAI')
             record['built'] = True
             record['binaries'] = {str(f.relative_to(build)): hashlib.sha256(f.read_bytes()).hexdigest()
                 for f in (build / 'bin').iterdir() if f.is_file()}

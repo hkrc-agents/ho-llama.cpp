@@ -1,12 +1,13 @@
-# Experimental resource-aware CPU scheduling
+# HarmonyOS CPU scheduling
 
-The policy is independent of model names. It applies to CPU computation in libllama and, through the maintained runner adapter, Ollama. Other platforms retain their existing behavior. The policy is opt-in until matched device tests justify a default change.
+The policy is independent of model names. It applies to CPU computation in libllama and, through the maintained runner adapter, Ollama. Other platforms retain their existing behavior. HarmonyOS ARM64 selects the managed policy when the host leaves the setting unset.
 
 Set `GGML_HARMONY_SCHED` before starting inference:
 
 | Value | Behavior |
 | --- | --- |
-| unset or `off` | Existing thread counts and task granularity |
+| unset on ARM64 or `managed` | Foreground physical-core limit minus two, background physical-core limit, adjusted at graph boundaries |
+| `off` | Existing thread counts and task granularity |
 | `balanced` | More independently claimed matrix row tasks, including CPU repack |
 | `adaptive` | Balanced tasks plus resource-aware active thread limits |
 | `auto` | Balanced tasks plus bounded timing-based selection inside current resource limits |
@@ -17,7 +18,7 @@ Configured decode and batch thread counts remain upper bounds. The context disti
 
 Set `GGML_HARMONY_SCHED=physical` to cap active threads at the number of distinct physical cores in the current allowed CPU mask, for both Prefill and Decode. Each SMT sibling group represented in the mask counts once, even if only one sibling is available. The configured thread count remains an upper bound.
 
-Set `GGML_HARMONY_SCHED=managed` to apply the foreground rule at each CPU graph boundary. For the `top-app` and `foreground-app` CPU groups, the ceiling is `max(1, physical cores - 2)`. Other groups use the physical core count. Both limits also respect the configured thread count. This experimental mode controls a single CPU graph and is independent of model and request count.
+Set `GGML_HARMONY_SCHED=managed` to apply the foreground rule at each CPU graph boundary. For the `top-app` and `foreground-app` CPU groups, the ceiling is `max(1, physical cores - 2)`. Other groups use the physical core count. Both limits also respect the configured thread count. This mode controls a single CPU graph and is independent of model and request count.
 
 Ollama and the llama-server Router publish separate snapshots of dispatched requests. Each row contains the child port, its assigned request count, and the service-wide assigned request count. The CPU backend reads the current snapshot at a graph boundary and uses `max(1, floor(local_budget * child_requests / service_requests))`, bounded by the configured thread count and pool capacity. Requests waiting for a slot after assignment to a child count toward its share. Requests waiting for assignment remain outside the count. A missing snapshot or an absent child entry leaves the local resource ceiling in effect.
 
@@ -38,6 +39,6 @@ python3 -m unittest discover -s harmonyos/tests -v
 
 Do not assume that every device or every permitted core supports the build machine's ISA. `--cpu-arch` does not perform runtime feature dispatch. The existing default remains portable to the configured target baseline. BF16 kernel implementation is a separate optimization from this scheduling policy.
 
-For the experimental ARM64 OHOS KleidiAI build, `GGML_KLEIDIAI_BF16=1` before model load enables packed BF16 weights on devices reporting `HWCAP2_BF16`. Contiguous BF16 weight matrices with FP32 activations can use Neon DOT for single-row projections and Neon MMLA for batches. Both share the packed weight layout and use the GGML worker queue for output columns. The experimental path produces FP32 outputs and uses FP32 accumulators. Existing BF16 dispatch remains the default.
+On HarmonyOS ARM64, standalone builds and the Ollama runner enable packed KleidiAI BF16 weights by default on devices reporting `HWCAP2_BF16`. Eligible contiguous BF16 weights with FP32 activations use Neon DOT for single-row projections and Neon MMLA for batches. Both share a packed weight layout, use the GGML worker queue for output columns and accumulate into FP32 outputs. Set `GGML_KLEIDIAI_BF16=0` before process startup to use GGML for BF16. Devices without BF16 support and other weight types use GGML.
 
-On HPR-W72, retain GGML's Arm Neon path for FP16, including decode. The existing KleidiAI FP16 dispatch requires SME2, which was unavailable in the device test. Consider a separate FP16 Neon GEMM candidate only after same-model prefill, decode and numerical comparisons. Keep the measured BF16 KleidiAI path opt-in pending broader generation quality validation. The device experiment uses BLAS disabled.
+On HPR-W72, retain GGML's Arm Neon path for FP16, including decode. The existing KleidiAI FP16 dispatch requires SME2, which was unavailable in the device test. Consider a separate FP16 Neon GEMM candidate only after same-model prefill, decode and numerical comparisons. The device experiment uses BLAS disabled.

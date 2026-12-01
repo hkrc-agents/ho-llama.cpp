@@ -32,7 +32,11 @@ int main(void) {
     assert(harmony_poll_rounds(50,8,8)==0);
     assert(harmony_poll_rounds(50,8,16)>0);
     assert(harmony_poll_rounds(0,1,16)==0);
+#if defined(__OHOS__) && defined(__aarch64__)
+    assert(harmony_policy_mode(NULL)==5);
+#else
     assert(harmony_policy_mode(NULL)==0);
+#endif
     assert(harmony_policy_mode("off")==0);
     assert(harmony_policy_mode("balanced")==1);
     assert(harmony_policy_mode("adaptive")==2);
@@ -113,8 +117,11 @@ int main(void) {
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
             (root / 'test.c').write_text(source)
-            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT), str(root / 'test.c'), '-o', str(root / 'test')], check=True, timeout=30)
-            subprocess.run([str(root / 'test')], check=True, timeout=10)
+            for target in ([], ['-D_GNU_SOURCE', '-D__OHOS__', '-D__aarch64__']):
+                subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', *target,
+                                '-I', str(ROOT), str(root / 'test.c'), '-o', str(root / 'test')],
+                               check=True, timeout=30)
+                subprocess.run([str(root / 'test')], check=True, timeout=10)
 
     def test_pinned_adapter_is_idempotent(self):
         import importlib.util
